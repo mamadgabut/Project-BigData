@@ -27,8 +27,9 @@ with DAG(
     dag_id="dag_voi_silver_pipeline",
     default_args=default_args,
     description="Pipeline Transformasi Berita VOI dari Bronze ke Silver (Clean, Parse, Normalize)",
-    schedule="*/10 * * * *",  # Berjalan setiap 10 menit (setelah data bronze terkumpul)
+    schedule="10,40 * * * *",  # Berjalan setiap 30 menit pada menit ke-10 & ke-40 (setelah Bronze selesai)
     catchup=False,
+    max_active_runs=1,
     tags=["silver", "voi", "preprocessing", "bigdata"],
 ) as dag:
 

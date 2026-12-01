@@ -1,5 +1,6 @@
 import logging
 import json
+from datetime import datetime, timedelta, timezone
 from bs4 import BeautifulSoup
 
 import time
@@ -19,17 +20,84 @@ except ImportError:
         return set()
 
 logger = logging.getLogger(__name__)
+WIB_TZ = timezone(timedelta(hours=7))
+FAILED_OUTPUT_PATH = SCRIPT_DIR / "gagal.json"
+
+
+def _format_error_log(error: Exception) -> str:
+    """Membentuk pesan log error yang ringkas dan informatif."""
+    if isinstance(error, requests.HTTPError) and error.response is not None:
+        return f"HTTPError {error.response.status_code}: {error}"
+    return f"{type(error).__name__}: {error}"
+
+
+def save_failed_articles(
+    failed_records: list[dict],
+    output_path: Path | None = None,
+) -> None:
+    """Menambahkan daftar kegagalan scraping ke gagal.json tanpa menimpa data sebelumnya."""
+    if not failed_records:
+        return
+
+    if output_path is None:
+        output_path = FAILED_OUTPUT_PATH
+
+    existing_failures = []
+    if output_path.exists():
+        try:
+            with open(output_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, list):
+                    existing_failures = loaded
+                elif loaded is not None:
+                    existing_failures = [loaded]
+        except (json.JSONDecodeError, OSError) as error:
+            logger.warning(
+                "Gagal membaca %s (%s), membuat daftar gagal baru.",
+                output_path,
+                error,
+            )
+
+    existing_failures.extend(failed_records)
+
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(existing_failures, f, indent=4, ensure_ascii=False)
+
 
 def main():
-    index_urls = get_index()
-    
-    existing_urls = get_existing_urls_from_db()  
+    scrape_time = datetime.now(WIB_TZ).isoformat(timespec="seconds")
+    failed_records = []
 
-    new_urls = [url for url in index_urls if url not in existing_urls]
-    
+    try:
+        index_urls = get_index(
+            failed_records=failed_records,
+            scrape_time=scrape_time,
+        )
+    except Exception as error:
+        error_log = _format_error_log(error)
+        logger.error("Gagal mengambil index berita: %s", error_log)
+        failed_records.append(
+            {
+                "url": "https://voi.id/artikel/indeks",
+                "waktu_scraping": scrape_time,
+                "log": error_log,
+            }
+        )
+        save_failed_articles(failed_records)
+        return
+
+    existing_urls = get_existing_urls_from_db()
+
+    new_urls = list(
+        dict.fromkeys(
+            url for url in index_urls if url and url not in existing_urls
+        )
+    )
+
     print(f"Total link ditemukan: {len(index_urls)}, Link baru: {len(new_urls)}")
-    
+
     if not new_urls:
+        save_failed_articles(failed_records)
         print("Tidak ada berita baru.")
         return
 
@@ -37,37 +105,64 @@ def main():
     for url in new_urls:
         try:
             page = get_page(url)
+            if not page.get("title") or not page.get("content"):
+                raise ValueError(
+                    "Judul atau konten artikel kosong setelah parsing."
+                )
             articles.append(page)
 
-        except requests.HTTPError as error:
-            if error.response is not None and error.response.status_code == 404:
-                logger.warning(
-                    "Artikel tidak ditemukan (404), dilewati: %s", url
-                )
-                continue
+        except Exception as error:
+            error_log = _format_error_log(error)
+            logger.warning("Gagal mengambil artikel %s: %s", url, error_log)
+            failed_records.append(
+                {
+                    "url": url,
+                    "waktu_scraping": scrape_time,
+                    "log": error_log,
+                }
+            )
+            continue
 
-            raise
+    save_failed_articles(failed_records)
 
     if not articles:
         print("Tidak ada artikel baru yang berhasil diambil.")
         return
 
-    output_path = Path(__file__).resolve().parent / "result.json"
+    output_path = SCRIPT_DIR / "result.json"
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(articles, f, indent=4, ensure_ascii=False)
-    
-def get_index():
+
+
+def get_index(failed_records=None, scrape_time=None):
     base_url = "https://voi.id"
-    max_page = 2
-    
+    max_page = 20
+
     links = []
     for i in range(1, max_page + 1):
         url = f"{base_url}/artikel/indeks?channel=ALL&tanggal=&page={i}"
-        soup = request(url)
+        try:
+            soup = request(url)
+        except Exception as error:
+            error_log = _format_error_log(error)
+            logger.warning(
+                "Gagal mengambil halaman indeks %s: %s", url, error_log
+            )
+            if failed_records is not None:
+                failed_records.append(
+                    {
+                        "url": url,
+                        "waktu_scraping": scrape_time
+                        or datetime.now(WIB_TZ).isoformat(timespec="seconds"),
+                        "log": error_log,
+                    }
+                )
+                continue
+            raise
 
         for link in soup.select("h3.section-item-title a"):
             links.append(link.get("href"))
-            
+
     return links 
 
 def get_page(url):

@@ -35,7 +35,7 @@ with DAG(
     dag_id="dag_voi_gold_warehouse",
     default_args=default_args,
     description="Pipeline Gold Warehouse VOI dari Silver ke Star Schema.",
-    schedule="*/5 * * * *",
+    schedule="15,45 * * * *",  # Berjalan setiap 30 menit pada menit ke-15 & ke-45 (setelah Silver selesai)
     catchup=False,
     max_active_runs=1,
     tags=["gold", "voi", "warehouse", "bigdata"],

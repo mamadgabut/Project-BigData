@@ -29,8 +29,9 @@ with DAG(
     dag_id="dag_voi_bronze_pipeline",
     default_args=default_args,
     description="Pipeline Ingestion Berita VOI ke Layer Bronze (Scraper -> Validate -> Save Raw)",
-    schedule="*/5 * * * *",  # Berjalan otomatis setiap 5 menit
+    schedule="*/30 * * * *",  # Berjalan otomatis setiap 30 menit
     catchup=False,
+    max_active_runs=1,
     tags=["bronze", "voi", "scraping", "bigdata"],
 ) as dag:
 
